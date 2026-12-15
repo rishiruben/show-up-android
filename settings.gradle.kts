@@ -18,6 +18,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-
-rootProject.name = "HC Webhook"
+rootProject.name = "Show Up"
 include(":app")

@@ -1,0 +1,16 @@
+Show Up for Android
+Copyright (C) 2026 Rishi Ruben Palanikumar
+
+This program is a modified version of HC Webhook,
+Copyright (C) MC.Naveen and contributors,
+https://github.com/mcnaveen/health-connect-webhook
+
+Both are licensed under the GNU Affero General Public License v3.0 (see LICENSE),
+with the additional terms in LICENSE.ADDENDUM.
+
+Changes made in December 2026: renamed the app and package (com.rishiruben.showup);
+removed every data type except steps, exercise sessions and session distance; removed
+the built-in server, gRPC, AI tools, feedback SDK, widgets, settings import/export,
+translations and plain-HTTP support; replaced the user interface with a single setup
+screen and a showup://connect link; rewrote sync to send the last 7 days to one HTTPS
+endpoint; added a GitHub Actions workflow that builds, signs and publishes the APK.
