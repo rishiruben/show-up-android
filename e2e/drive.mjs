@@ -211,12 +211,16 @@ async function walk(steps, run = false) {
 }
 
 /** The schedule's next turn. The clock moves on first, because WorkManager won't start early. */
-const jobs = () => [...sh("dumpsys jobscheduler").matchAll(new RegExp(`JOB \\S*u0a\\d+/(\\d+): \\w+ ${APP}/`, "g"))].map((m) => m[1]);
+const jobs = () => {
+  // "JOB #u0a190/3: …" or, when WorkManager keeps its jobs in a space of their own, "JOB <space>:u0a190/3: …".
+  const found = [...sh("dumpsys jobscheduler").matchAll(new RegExp(`JOB (?:#|(\\S+):)u0a\\d+/(\\d+): .*${APP}/`, "g"))];
+  return [...new Set(found.map(([, space, id]) => `${space ? `-n ${space} ` : ""}${APP} ${id}`))];
+};
 async function nextTurn() {
-  const ids = await until("a scheduled sync", () => (jobs().length ? jobs() : null), 15_000);
+  const due = await until("a scheduled sync", () => (jobs().length ? jobs() : null), 15_000);
   sh(`settings put global auto_time 0; date @${Number(sh("date +%s")) + 32 * 60}`);
   await sleep(1000);
-  for (const id of new Set(ids)) sh(`cmd jobscheduler run -f ${APP} ${id}`);
+  for (const job of due) log(`    ${job}: ${sh(`cmd jobscheduler run -f ${job} 2>&1`)}`);
 }
 
 // ---- The website's side --------------------------------------------------------------------------
@@ -391,7 +395,7 @@ await section("Rotation and keyboard", async () => {
   const tall = await js("app", "innerHeight");
   await touch("summary", /^Enter steps/);
   await touch("input[name=steps]");
-  await until("the keyboard", () => /mInputShown=true/.test(sh("dumpsys input_method | grep mInputShown")));
+  await until("the page making room for the keyboard", async () => (await js("app", "innerHeight")) < tall - 100);
   await sleep(1200);
   const field = await js("app", "({ y: document.activeElement.getBoundingClientRect().bottom, h: innerHeight, name: document.activeElement.name })");
   await shot("keyboard");
@@ -423,7 +427,7 @@ await section("Offline, then back", async () => {
   await press("Try again");
   await see("Try again", 45_000);
   sh("cmd connectivity airplane-mode disable");
-  await until("the network", () => sh("ping -c 1 -W 1 10.0.2.2 > /dev/null 2>&1; echo $?") === "0", 40_000);
+  await until("the network", () => /network: \d/.test(sh("dumpsys connectivity | grep -m1 'Active default network'")), 60_000);
   await sleep(1500);
   await press("Try again");
   await arrive("app", /^\/$/);
@@ -530,8 +534,11 @@ await section("Joining inside the app from a chat link", async () => {
   sh("input text Newcomer");
   await sleep(500);
   await touch("button", /^Join$/);
-  await health("allow", "joined");
   await arrive("app", /^\/sync\?welcome=1/);
+  await until("Allow access", () => has("app", "button", /^Allow access$/));
+  await shot("welcome");
+  await touch("button", /^Allow access$/);
+  await health("allow", "joined");
   const newcomer = await until("Newcomer on the site", () => person("Newcomer"));
   await arrived(newcomer, 6521);
   await until("the page saying so", () => has("app", ".device .pill", /^Working$/));
@@ -546,6 +553,8 @@ await section("Pasting the sign-in link", async () => {
   await sleep(500);
   await click("chrome", "button", /^Copy$/);
   await until("Copied", () => has("chrome", "button", /^Copied$/));
+  // Android shows what was copied over the bottom of the screen for a few seconds.
+  await sleep(8000);
   launch();
   await press("Paste my link");
   await see("Continue as Rishi?");

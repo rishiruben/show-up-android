@@ -3,6 +3,8 @@
 # Runs only in CI on develop (see the end of app/build.gradle.kts). It never fails that build step, because
 # the results are uploaded after it: `test` reads e2e/out/result and fails instead.
 set -uo pipefail
+# It stops every web server on the machine when it ends, so it must never run anywhere else.
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "e2e/run.sh runs only in GitHub Actions"; exit 1; }
 E2E=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$E2E")
 OUT=$E2E/out
@@ -12,11 +14,13 @@ SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 IMG="system-images;android-36;google_apis;x86_64"
 SITE_BRANCH=single-android-app
 export PATH=$SDK/platform-tools:$SDK/emulator:$SDK/cmdline-tools/latest/bin:$PATH
+# avdmanager follows XDG_CONFIG_HOME and the emulator doesn't, so both are told where the phone lives.
+export ANDROID_AVD_HOME=$WORK/avd
 BT=$(ls -d "$SDK"/build-tools/3[56].* | grep -v rc | sort -V | tail -1)
 JAR=$SDK/platforms/android-36/android.jar
 
 rm -rf "$OUT" "$WORK"
-mkdir -p "$OUT/shots" "$WORK" "$UPLOAD"
+mkdir -p "$OUT/shots" "$WORK" "$UPLOAD" "$ANDROID_AVD_HOME"
 echo "fail: did not finish" > "$OUT/result"
 
 say() { echo "[e2e $(date +%H:%M:%S)] $*"; }
@@ -47,7 +51,8 @@ phone() {
   sudo chmod 666 /dev/kvm || return 1
   yes 2>/dev/null | sdkmanager --licenses > /dev/null
   sdkmanager --install platform-tools emulator "$IMG" > /dev/null || return 1
-  echo no | avdmanager create avd -n e2e -k "$IMG" -d pixel_7 --force
+  echo no | avdmanager create avd -n e2e -k "$IMG" -d pixel_7 --force || return 1
+  emulator -list-avds | grep -x e2e
 }
 
 # --- Both versions of the app and the steps writer, signed with one key that lives for this run ---
@@ -135,7 +140,7 @@ for _ in $(seq 180); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | 
 adb root; sleep 3; timeout 60 adb wait-for-device
 placed=$(trust) || fail "trusting the test certificate"
 say "authorities in place: $placed"
-adb shell 'svc power stayon true; input keyevent 82; settings put global window_animation_scale 0; settings put global transition_animation_scale 0
+adb shell 'svc power stayon true; input keyevent 82; wm dismiss-keyguard; settings put global window_animation_scale 0; settings put global transition_animation_scale 0
   settings put secure show_ime_with_hard_keyboard 1; settings put global stay_on_while_plugged_in 7'
 
 say "driving the app"
