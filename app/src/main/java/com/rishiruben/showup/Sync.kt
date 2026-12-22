@@ -49,8 +49,10 @@ object Sync {
     }
 
     private suspend fun freshLink(prefs: Prefs): String? {
-        val site = prefs.site ?: return null
-        return if (prefs.signedIn) (Account.current(site) as? Account.Answer.Yes)?.syncUrl else null
+        val site = prefs.site?.takeIf { prefs.signedIn } ?: return null
+        val link = (Account.current(site) as? Account.Answer.Yes)?.syncUrl
+        // Someone may have signed out while the site answered.
+        return link.takeIf { prefs.signedIn }
     }
 
     private suspend fun attempt(app: Context, url: String): Outcome = try {
