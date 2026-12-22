@@ -18,6 +18,7 @@ import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -117,7 +118,8 @@ class MainActivity : ComponentActivity(), Site.Host {
         }
         sendState()
         if (pageSignedIn && !prefs.signedIn) finishSignIn()
-        if (prefs.signedIn && System.currentTimeMillis() - prefs.lastAttemptAt > SYNC_AGAIN_AFTER_MS) syncNow()
+        // After a failed sync always: someone may be back from allowing access in the phone's settings.
+        if (prefs.signedIn && (!prefs.lastOk || System.currentTimeMillis() - prefs.lastAttemptAt > SYNC_AGAIN_AFTER_MS)) syncNow()
     }
 
     override fun onPause() {
@@ -459,9 +461,13 @@ class MainActivity : ComponentActivity(), Site.Host {
         }
     }
 
+    /** Show Up's own page in Health Connect, or its front page on phones that keep that one to themselves. */
     private fun openPermissionSettings() {
         val ours = Intent(HealthConnectManager.ACTION_MANAGE_HEALTH_PERMISSIONS).putExtra(Intent.EXTRA_PACKAGE_NAME, packageName)
-        if (Build.VERSION.SDK_INT < 34 || !open(ours)) open(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
+        if (Build.VERSION.SDK_INT >= 34 && open(ours)) return
+        if (open(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))) {
+            Toast.makeText(this, "Tap App permissions, then Show Up.", Toast.LENGTH_LONG).show()
+        }
     }
 
     @SuppressLint("BatteryLife")
