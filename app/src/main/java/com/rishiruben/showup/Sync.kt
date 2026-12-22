@@ -3,7 +3,6 @@
 package com.rishiruben.showup
 
 import android.content.Context
-import androidx.health.connect.client.HealthConnectClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,38 +18,58 @@ object Sync {
     /** Days re-sent on every sync, so a late watch upload or an edit still arrives. */
     const val DAYS = 7
 
-    data class Outcome(val ok: Boolean, val message: String, val retry: Boolean = false)
+    data class Outcome(
+        val ok: Boolean,
+        val message: String,
+        val retry: Boolean = false,
+        /** It worked, but Health Connect had no steps or workouts. */
+        val empty: Boolean = false,
+        /** The server doesn't know the link, which happens after someone makes a new one on the website. */
+        val unknownLink: Boolean = false,
+    )
 
     private val lock = Mutex()
 
     suspend fun run(context: Context): Outcome = lock.withLock {
         val app = context.applicationContext
         val prefs = Prefs(app)
-        val url = prefs.syncUrl ?: return@withLock Outcome(false, "Not connected yet.")
-        val outcome = try {
-            send(app, url)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SecurityException) {
-            Outcome(false, "Health Connect blocked the read. Open Show Up and tap Allow access.")
-        } catch (e: IOException) {
-            Outcome(false, "Couldn't reach the server. Show Up will try again.", retry = true)
-        } catch (e: Exception) {
-            Outcome(false, "Sync failed (${e.javaClass.simpleName}). Show Up will try again.", retry = true)
+        var url = prefs.syncUrl ?: return@withLock Outcome(false, "Not signed in.")
+        var outcome = attempt(app, url)
+        if (outcome.unknownLink) {
+            val fresh = freshLink(prefs)
+            if (fresh != null && fresh != url) {
+                prefs.syncUrl = fresh
+                url = fresh
+                outcome = attempt(app, url)
+            }
         }
-        prefs.record(outcome.ok, outcome.message)
+        // Someone may have signed out while this ran.
+        if (prefs.syncUrl == url) prefs.record(outcome)
         outcome
     }
 
+    private suspend fun freshLink(prefs: Prefs): String? {
+        val site = prefs.site ?: return null
+        return if (prefs.signedIn) (Account.current(site) as? Account.Answer.Yes)?.syncUrl else null
+    }
+
+    private suspend fun attempt(app: Context, url: String): Outcome = try {
+        send(app, url)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SecurityException) {
+        Outcome(false, "Health Connect didn't let Show Up read your steps and workouts.")
+    } catch (e: IOException) {
+        Outcome(false, "Show Up couldn't be reached. This phone tries again on its own.", retry = true)
+    } catch (e: Exception) {
+        Outcome(false, "Something went wrong (${e.javaClass.simpleName}). This phone tries again on its own.", retry = true)
+    }
+
     private suspend fun send(app: Context, url: String): Outcome {
-        if (HealthConnectClient.getSdkStatus(app, Health.PROVIDER) != HealthConnectClient.SDK_AVAILABLE) {
-            return Outcome(false, "Health Connect isn't available on this phone.")
-        }
+        if (!Phone.hasHealthConnect(app)) return Outcome(false, "Health Connect isn't on this phone.")
         val reader = HealthReader(app)
         val granted = reader.grantedPermissions()
-        if (!granted.containsAll(Health.REQUIRED)) {
-            return Outcome(false, "Show Up needs access to Steps and Exercise. Open it and tap Allow access.")
-        }
+        if (!granted.containsAll(Health.REQUIRED)) return Outcome(false, "Show Up isn't allowed to read your steps and workouts.")
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
         val steps = reader.dailySteps(zone, DAYS)
@@ -58,10 +77,10 @@ object Sync {
         val body = Payload.build(steps, workouts, zone, BuildConfig.VERSION_NAME).toString()
         val res = withContext(Dispatchers.IO) { Http.post(url, body) }
         return when {
-            res.code in 200..299 -> Outcome(true, summary(steps, workouts.size, zone))
-            res.code == 404 -> Outcome(false, "The server doesn't know this sync link. Connect again from the Sync page.")
-            res.code == 429 || res.code >= 500 -> Outcome(false, "The server is busy (${res.code}). Show Up will try again.", retry = true)
-            else -> Outcome(false, "The server turned the sync down (${res.code}).")
+            res.code in 200..299 -> Outcome(true, summary(steps, workouts.size, zone), empty = steps.all { it.count == 0L } && workouts.isEmpty())
+            res.code == 404 -> Outcome(false, "The sync link has changed. Open Show Up in your browser and tap Open Show Up on the Sync page.", unknownLink = true)
+            res.code == 429 || res.code >= 500 -> Outcome(false, "Show Up is busy (${res.code}). This phone tries again on its own.", retry = true)
+            else -> Outcome(false, "Show Up turned the sync down (${res.code}).")
         }
     }
 

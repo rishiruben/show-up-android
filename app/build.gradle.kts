@@ -4,8 +4,8 @@ plugins {
 }
 
 // Bump both on every release. versionCode must only ever go up.
-val appVersionName = "1.0.0"
-val appVersionCode = 1
+val appVersionName = "2.0.0"
+val appVersionCode = 2
 
 android {
     namespace = "com.rishiruben.showup"
@@ -105,4 +105,9 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.health.connect)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.webkit)
+
+    testImplementation(libs.junit)
+    // Android's own org.json only works on a phone.
+    testImplementation(libs.json)
 }

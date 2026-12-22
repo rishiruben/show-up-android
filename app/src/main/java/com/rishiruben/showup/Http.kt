@@ -6,15 +6,16 @@ import java.io.IOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-/** Minimal HTTPS client: no redirects, no cookies, no caching, small responses only. */
+/** Minimal HTTPS client: no redirects, no caching, small responses only. Cookies go only where the caller says. */
 object Http {
-    data class Response(val code: Int, val body: String)
+    /** [cookies] are the raw Set-Cookie headers. */
+    class Response(val code: Int, val body: String, val cookies: List<String>)
 
-    fun get(url: String): Response = request(url, "GET", null)
+    fun get(url: String, cookie: String? = null): Response = request(url, "GET", null, cookie)
 
-    fun post(url: String, json: String): Response = request(url, "POST", json)
+    fun post(url: String, json: String): Response = request(url, "POST", json, null)
 
-    private fun request(url: String, method: String, json: String?): Response {
+    private fun request(url: String, method: String, json: String?, cookie: String?): Response {
         val conn = URL(url).openConnection() as? HttpsURLConnection ?: throw IOException("HTTPS only")
         try {
             conn.requestMethod = method
@@ -24,6 +25,7 @@ object Http {
             conn.useCaches = false
             conn.setRequestProperty("User-Agent", "ShowUp-Android/${BuildConfig.VERSION_NAME}")
             conn.setRequestProperty("Accept", "application/json")
+            if (cookie != null) conn.setRequestProperty("Cookie", cookie)
             if (json != null) {
                 val bytes = json.toByteArray(Charsets.UTF_8)
                 conn.doOutput = true
@@ -43,7 +45,8 @@ object Http {
                 }
                 String(buf, 0, n, Charsets.UTF_8)
             } ?: ""
-            return Response(code, text)
+            val cookies = conn.headerFields.filterKeys { "set-cookie".equals(it, ignoreCase = true) }.values.flatten()
+            return Response(code, text, cookies)
         } finally {
             conn.disconnect()
         }
