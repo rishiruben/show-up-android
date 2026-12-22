@@ -1,6 +1,7 @@
 package com.example.seeder;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.health.connect.HealthConnectException;
 import android.health.connect.HealthConnectManager;
@@ -45,8 +46,9 @@ public class Main extends Activity {
         ZoneId zone = ZoneId.systemDefault();
         Instant now = Instant.now();
         List<Record> records = new ArrayList<>();
-        // Counted in the last minutes, so a second call adds to today instead of overlapping the first.
-        records.add(new StepsRecord.Builder(meta(), now.minus(Duration.ofSeconds(20)), now, getIntent().getIntExtra("steps", 0)).build());
+        int steps = getIntent().getIntExtra("steps", 0);
+        // One second long, so that two batches never overlap: Health Connect counts shared time only once.
+        records.add(new StepsRecord.Builder(meta(), now.minusSeconds(1), now, steps).build());
         if (getIntent().getBooleanExtra("run", false)) {
             Instant start = LocalDate.now(zone).minusDays(1).atTime(7, 0).atZone(zone).toInstant();
             Instant end = start.plus(Duration.ofMinutes(31));
@@ -58,6 +60,9 @@ public class Main extends Activity {
             @Override
             public void onResult(InsertRecordsResponse r) {
                 Log.i("Seeder", "wrote " + r.getRecords().size());
+                // The total, for the test to read: see walked() in drive.mjs.
+                SharedPreferences saved = getSharedPreferences("steps", MODE_PRIVATE);
+                saved.edit().putInt("total", saved.getInt("total", 0) + steps).commit();
                 finish();
             }
 

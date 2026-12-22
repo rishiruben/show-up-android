@@ -61,8 +61,11 @@ const words = (nodes) =>
     .slice(0, 900);
 const tap = ({ x, y }) => sh(`input tap ${Math.round(x)} ${Math.round(y)}`);
 const key = (name) => sh(`input keyevent ${name}`);
-const top = () => sh("dumpsys activity activities | grep -m1 topResumedActivity");
+/** What's in front. Between two screens there's a moment with nothing, so this waits for the next one. */
+const top = () => sh("for i in 1 2 3 4 5 6 7 8 9 10; do dumpsys activity activities | grep -m1 topResumedActivity=ActivityRecord && break; sleep 0.3; done");
 const inApp = () => top().includes(`${APP}/`);
+/** Health Connect is asking something. */
+const asking = () => /PermissionsActivity|OnboardingActivity/.test(top());
 
 async function see(what, timeout = 30_000) {
   let nodes = [];
@@ -171,6 +174,7 @@ const reopen = async () => {
 };
 /** Swiped away from the recent apps, so the next opening is a fresh start. Android won't close an app it still counts as in use, so this keeps asking. */
 async function swipeAway() {
+  await until("the app in front", inApp, 10_000);
   const task = top().match(/ t(\d+)\}/)[1];
   key("HOME");
   await until("the home screen", () => !inApp());
@@ -196,11 +200,11 @@ const reinstall = () => {
 
 /** Health Connect's own screens: an introduction the first time, then the switches, then any extra access. */
 async function health(answer, name) {
-  const asking = () => /PermissionsActivity|OnboardingActivity/.test(top());
   await until("Health Connect asks", asking, 30_000);
   const seen = new Set();
   const end = Date.now() + 90_000;
-  while (asking()) {
+  // Looks twice before calling it over, because the app behind can show for a moment between two of its screens.
+  while (asking() || (await sleep(700), asking())) {
     if (Date.now() > end) throw new Error(`stuck in Health Connect: ${words(ui())}`);
     const nodes = attempt(ui, []);
     const by = (re) => nodes.find((n) => re.test(n.text) && n.enabled);
@@ -217,20 +221,16 @@ async function health(answer, name) {
   log(`Health Connect showed ${seen.size} screen(s)`);
 }
 
-let lastWalk = 0;
-/** Today's steps on the phone. */
-let walked = 0;
+/** Today's steps on the phone, from the fitness app's own count, so a part that stops halfway can't leave a wrong total behind. */
+const walked = () => Number(attempt(() => sh("cat /data/data/com.example.seeder/shared_prefs/steps.xml"), "").match(/value="(\d+)"/)?.[1] ?? 0);
 /** Another fitness app on the phone saves steps. */
 async function walk(steps, run = false) {
-  await sleep(Math.max(0, 25_000 - (Date.now() - lastWalk)));
-  const saved = () => (sh("logcat -d -s Seeder").match(/wrote/g) ?? []).length;
-  const before = saved();
+  const before = walked();
   start(`-n com.example.seeder/.Main --ei steps ${steps} --ez run ${run}`);
-  await sleep(1500);
-  if (/PermissionsActivity|OnboardingActivity/.test(top())) await health("allow");
-  await until("the fitness app saved its steps", () => saved() > before);
-  lastWalk = Date.now();
-  walked += steps;
+  await until("the fitness app saved its steps", async () => {
+    if (asking()) await health("allow");
+    return walked() === before + steps;
+  }, 60_000);
 }
 
 /** The schedule's next turn. The clock moves on first, because WorkManager won't start early. */
@@ -240,10 +240,11 @@ const jobs = () => {
   return [...new Set(found.map(([, space, id]) => `${space ? `-n ${space} ` : ""}${APP} ${id}`))];
 };
 async function nextTurn() {
-  const due = await until("a scheduled sync", () => (jobs().length ? jobs() : null), 15_000);
+  await until("a scheduled sync", () => jobs().length > 0, 15_000);
   sh(`settings put global auto_time 0; date @${Number(sh("date +%s")) + 32 * 60}`);
   await sleep(1000);
-  for (const job of due) log(`    ${job}: ${sh(`cmd jobscheduler run -f ${job} 2>&1`)}`);
+  // Android has often started the sync by itself by now. Then this job has gone, or it's the next turn's and starting it does nothing.
+  for (const job of jobs()) log(`    ${job}: ${sh(`cmd jobscheduler run -f ${job} 2>&1 || true`)}`);
 }
 
 // ---- The website's side --------------------------------------------------------------------------
@@ -253,8 +254,10 @@ const rows = (sql, ...args) => db.prepare(sql).all(...args);
 const person = (name) => rows('SELECT id, name, loginToken, syncToken FROM "User" WHERE name = ?', name)[0];
 const signInLink = (p) => `${SITE}/u/${p.loginToken}`;
 /** All of today's steps on the phone are on the site too. */
-const arrived = (p) =>
-  until(`${walked} steps for ${p.name} on the site`, () => rows('SELECT sourceKey FROM "StepEntry" WHERE userId = ? GROUP BY sourceKey, localDate HAVING SUM(count) = ?', p.id, walked)[0], 60_000);
+const arrived = (p) => {
+  const steps = walked();
+  return until(`${steps} steps for ${p.name} on the site`, () => rows('SELECT sourceKey FROM "StepEntry" WHERE userId = ? GROUP BY sourceKey, localDate HAVING SUM(count) = ?', p.id, steps)[0], 60_000);
+};
 const syncs = (p) => rows('SELECT COUNT(*) n FROM "SyncEvent" WHERE userId = ?', p.id)[0].n;
 
 const results = [];
