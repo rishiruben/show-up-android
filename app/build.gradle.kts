@@ -111,3 +111,20 @@ dependencies {
     // Android's own org.json only works on a phone.
     testImplementation(libs.json)
 }
+
+// On develop, CI also runs the release build on an emulator against the website's branch: see e2e/run.sh.
+// This block and e2e/ stay on develop.
+if (System.getenv("GITHUB_ACTIONS") == "true" && System.getenv("GITHUB_REF_NAME") == "develop") {
+    android.buildTypes.getByName("release").signingConfig = android.signingConfigs.getByName("debug")
+    val e2e = tasks.register<Exec>("e2e") {
+        dependsOn("assembleFossRelease")
+        workingDir = rootDir
+        commandLine("bash", "e2e/run.sh")
+        isIgnoreExitValue = true
+    }
+    tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(e2e) }
+    val outcome = rootProject.file("e2e/out/result")
+    tasks.withType<Test>().configureEach {
+        doFirst { check(outcome.readText().trim() == "ok") { "Emulator test: ${outcome.readText()}" } }
+    }
+}
