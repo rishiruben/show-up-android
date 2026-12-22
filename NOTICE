@@ -15,3 +15,8 @@ translations and plain-HTTP support; replaced the user interface with the Show U
 in a web view, a few native screens and showup:// links; rewrote sync to send the last
 7 days to one HTTPS endpoint; added a GitHub Actions workflow that builds, signs and
 publishes the APK.
+
+The app's own screens use the font Instrument Sans,
+Copyright 2022 The Instrument Sans Project Authors
+(https://github.com/Instrument/instrument-sans),
+under the SIL Open Font License 1.1 (see licenses/InstrumentSans-OFL.txt).
