@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="brand">#2457C5</color>
-    <color name="white">#FFFFFF</color>
+    <!-- The website's background, until a page says otherwise -->
+    <color name="page">#FFFFFF</color>
 </resources>
