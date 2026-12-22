@@ -519,7 +519,8 @@ await section("Links that shouldn't work", async () => {
   await shot("after-bad-links");
   check((await path("app")) === "/me", "a refused link moved the page");
   link("https://example.com/join/abcd");
-  await see("Open Show Up on example.com?");
+  await see("Open this Show Up site?");
+  await see("example.com");
   await shot("other-site");
   await press("Cancel");
   check((await path("app")) === "/me", "a cancelled link moved the page");
@@ -580,7 +581,8 @@ await section("Joining inside the app from a chat link", async () => {
   launch();
   await see("Open Show Up from your browser");
   link(`${SITE}/join/demo123`);
-  await see(`Open Show Up on ${HOST}?`);
+  await see("Open this Show Up site?");
+  await see(HOST);
   await shot("open-on-host");
   await press("Continue");
   await arrive("app", /^\/join/);
