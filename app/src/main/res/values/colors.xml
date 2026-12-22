@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="brand">#2457C5</color>
+    <!-- Buttons in Android's own dialogs, the text cursor and selections. The same blue as on the website. -->
+    <color name="accent">#2457C5</color>
     <!-- The website's background, until a page says otherwise -->
     <color name="page">#FFFFFF</color>
 </resources>
