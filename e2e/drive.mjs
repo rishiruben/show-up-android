@@ -138,6 +138,7 @@ const arrive = (where, wanted) => until(`${where} at ${wanted}`, async () => (aw
 
 /** A real touch at the element's place on the screen, so anything lying over it is noticed. */
 async function touch(css, text = /(?:)/) {
+  await until("the app in front", inApp, 10_000);
   const measure = `(() => {
     const e = ${find(css, text)};
     if (!e) return null;
@@ -155,6 +156,7 @@ async function touch(css, text = /(?:)/) {
 }
 const click = (where, css, text) => js(where, `void ${find(css, text)}.click()`, true);
 const goto = async (to) => {
+  await until("the app in front", inApp, 10_000);
   await js("app", `void location.assign(${JSON.stringify(to)})`);
   await arrive("app", new RegExp(`^${to.replace(/[?/]/g, "\\$&")}`));
 };
@@ -163,6 +165,13 @@ const goto = async (to) => {
 
 const start = (args) => sh(`am start ${args}`);
 const launch = () => start(`-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${APP}/.MainActivity`);
+const reopen = async () => {
+  launch();
+  await until("the app in front again", inApp);
+};
+/** Chrome hands a link on inside itself before its own window comes up, so being in front isn't enough. */
+const inChrome = (address) =>
+  until(`${address} in Chrome`, async () => top().includes("ChromeTabbedActivity") && (await pages("chrome")).map((p) => p.url).find((u) => u.startsWith(address)));
 const link = (url) => start(`-a android.intent.action.VIEW -d 'showup://open?url=${encodeURIComponent(url)}' -p ${APP}`);
 const browse = (url) => start(`-a android.intent.action.VIEW -d '${url}' --es com.android.browser.application_id e2e -p ${CHROME}`);
 const install = (version) => {
@@ -198,6 +207,8 @@ async function health(answer, name) {
 }
 
 let lastWalk = 0;
+/** Today's steps on the phone. */
+let walked = 0;
 /** Another fitness app on the phone saves steps. */
 async function walk(steps, run = false) {
   await sleep(Math.max(0, 25_000 - (Date.now() - lastWalk)));
@@ -208,6 +219,7 @@ async function walk(steps, run = false) {
   if (/PermissionsActivity|OnboardingActivity/.test(top())) await health("allow");
   await until("the fitness app saved its steps", () => saved() > before);
   lastWalk = Date.now();
+  walked += steps;
 }
 
 /** The schedule's next turn. The clock moves on first, because WorkManager won't start early. */
@@ -229,8 +241,9 @@ const db = new DatabaseSync(`${work}/site/data/qa-app.db`, { readOnly: true });
 const rows = (sql, ...args) => db.prepare(sql).all(...args);
 const person = (name) => rows('SELECT id, name, loginToken, syncToken FROM "User" WHERE name = ?', name)[0];
 const signInLink = (p) => `${SITE}/u/${p.loginToken}`;
-const arrived = (p, steps) =>
-  until(`${steps} steps for ${p.name} on the site`, () => rows('SELECT sourceKey FROM "StepEntry" WHERE userId = ? GROUP BY sourceKey, localDate HAVING SUM(count) = ?', p.id, steps)[0], 60_000);
+/** All of today's steps on the phone are on the site too. */
+const arrived = (p) =>
+  until(`${walked} steps for ${p.name} on the site`, () => rows('SELECT sourceKey FROM "StepEntry" WHERE userId = ? GROUP BY sourceKey, localDate HAVING SUM(count) = ?', p.id, walked)[0], 60_000);
 const syncs = (p) => rows('SELECT COUNT(*) n FROM "SyncEvent" WHERE userId = ?', p.id)[0].n;
 
 const results = [];
@@ -247,7 +260,8 @@ async function section(name, fn) {
     try {
       await shot(`FAILED-${slug}`, 0);
       const page = await js("app", "location.pathname + '\\n' + document.body.innerText").catch((x) => x.message);
-      writeFileSync(`${out}/FAILED-${slug}.txt`, `${e.stack}\n\n${top()}\n\n${words(attempt(ui, []))}\n\n${page}`);
+      const scheduled = attempt(() => sh(`dumpsys jobscheduler | grep -A 2 'JOB .*${APP}'`), "no scheduled jobs");
+      writeFileSync(`${out}/FAILED-${slug}.txt`, `${e.stack}\n\n${top()}\n\n${words(attempt(ui, []))}\n\n${scheduled}\n\n${page}`);
     } catch (x) {
       log(`    (no picture: ${x.message.slice(0, 200)})`);
     }
@@ -292,20 +306,24 @@ await section("Version 1 connects and syncs", async () => {
   await press("Connect");
   await press("Allow access");
   await health("allow", "v1");
-  await press("Allow in background");
-  await health("allow", "v1-background");
   await walk(4321, true);
   launch();
   await press("Sync now");
-  await arrived(rishi, 4321);
+  await arrived(rishi);
   await shot("v1");
+  // Version 1 starts its schedule the next time it opens, not when access is allowed.
+  key("HOME");
+  await sleep(1500);
+  sh(`am kill ${APP}`);
+  await reopen();
+  await until("version 1's schedule", () => jobs().length > 0);
 });
 
 await section("Version 2 installs over it and keeps syncing", async () => {
   install("v2");
   await walk(1000);
   await nextTurn();
-  await arrived(rishi, 5321);
+  await arrived(rishi);
   const run = rows('SELECT type, durationSec, distanceM, title FROM "Activity" WHERE userId = ? AND distanceM = 5200', rishi.id)[0];
   check(run?.durationSec === 1860, `yesterday's run is ${JSON.stringify(run)}`);
 });
@@ -353,12 +371,14 @@ await section("Pages and the back button", async () => {
 await section("Sharing and questions", async () => {
   const comp = rows('SELECT id, name FROM "Competition" WHERE name = ?', "Pongal Boys Fitness")[0];
   await goto(`/compete/${comp.id}/ready`);
+  await shot("invite", 2500);
   await touch("button", /^Share invite$/);
   await until("Android's share sheet", () => /Chooser|Resolver/i.test(top()));
   await shot("share-sheet");
   key("BACK");
   await until("the app again", inApp);
   await goto(`/compete/${comp.id}/edit`);
+  await touch("summary", /^Delete this competition$/);
   await touch("button", /^Delete /);
   await see(/Delete Pongal Boys Fitness for all/);
   await shot("delete-question");
@@ -415,7 +435,7 @@ await section("Sync while the app is closed", async () => {
   await walk(700);
   sh(`am kill ${APP}`);
   await nextTurn();
-  await arrived(rishi, 6021);
+  await arrived(rishi);
 });
 
 await section("Offline, then back", async () => {
@@ -435,18 +455,33 @@ await section("Offline, then back", async () => {
   await shot("online-again", 2500);
 });
 
+await section("Privacy page and battery question", async () => {
+  await goto("/sync");
+  await touch("button", /^What the app reads/);
+  await see("What Show Up reads");
+  await shot("privacy");
+  await press("Done");
+  check((await js("app", 'document.querySelectorAll(".todo li").length')) === 1, "the Sync page asks for more than the battery");
+  await touch(".todo button", /^Allow$/);
+  await see(/always run in background/i);
+  await shot("battery-question");
+  await press(/^Allow$/i);
+  await until("the Sync page asking for nothing", async () => !(await has("app", ".todo")));
+  await shot("sync-all-set");
+});
+
 await section("Links to other sites open in the browser", async () => {
+  const before = await path("app");
   await js("app", `(() => { const a = document.createElement("a"); a.href = "https://example.com/"; a.target = "_blank"; document.body.append(a); a.click(); a.remove(); })()`, true);
-  await until("Chrome", () => top().includes(CHROME));
-  launch();
-  await arrive("app", /^\/$/);
+  await inChrome("https://example.com/");
+  await reopen();
+  check((await path("app")) === before, "the link moved the app's own page");
 });
 
 await section("Strava", async () => {
   await goto("/sync");
   await touch("a.strava");
-  await until("Chrome", () => top().includes(CHROME));
-  const asked = await until("Strava's page in Chrome", async () => (await pages("chrome")).map((p) => p.url).find((u) => u.startsWith("https://www.strava.com/oauth/authorize")));
+  const asked = await inChrome("https://www.strava.com/oauth/authorize");
   const state = new URL(asked).searchParams.get("state");
   check(state.startsWith("app-"), "the request doesn't say it came from the app");
   browse(`${SITE}/api/strava/callback?state=${encodeURIComponent(state)}&code=abc&scope=read,activity:read_all`);
@@ -478,10 +513,14 @@ await section("Links that shouldn't work", async () => {
   await press("Cancel");
   await goto("/me");
   check(await has("app", "h1", /^Rishi$/), "a cancelled sign-in changed the person");
+  // Their own link again needs no question.
+  link(signInLink(rishi));
+  await arrive("app", /^\/$/);
 });
 
 await section("Signing out stops the sync", async () => {
   check(jobs().length > 0, "nothing was scheduled before signing out");
+  await goto("/me");
   await touch("button", /^Sign out$/);
   await arrive("app", /^\/$/);
   await until("no scheduled sync", () => jobs().length === 0, 15_000);
@@ -517,6 +556,7 @@ await section("First install, access refused twice", async () => {
   for (const p of ["READ_STEPS", "READ_EXERCISE", "READ_DISTANCE"]) sh(`pm grant ${APP} android.permission.health.${p}`);
   launch();
   await until("a sync", () => has("app", ".device .pill", /^Working$/), 45_000);
+  await arrived(rishi);
   await shot("sync-allowed-later");
 });
 
@@ -540,7 +580,7 @@ await section("Joining inside the app from a chat link", async () => {
   await touch("button", /^Allow access$/);
   await health("allow", "joined");
   const newcomer = await until("Newcomer on the site", () => person("Newcomer"));
-  await arrived(newcomer, 6521);
+  await arrived(newcomer);
   await until("the page saying so", () => has("app", ".device .pill", /^Working$/));
   await shot("joined");
 });
