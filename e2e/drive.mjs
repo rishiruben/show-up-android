@@ -169,6 +169,17 @@ const reopen = async () => {
   launch();
   await until("the app in front again", inApp);
 };
+/** Swiped away from the recent apps, so the next opening is a fresh start. Android won't close an app it still counts as in use, so this keeps asking. */
+async function swipeAway() {
+  const task = top().match(/ t(\d+)\}/)[1];
+  key("HOME");
+  await until("the home screen", () => !inApp());
+  sh(`am stack remove ${task}`);
+  await until("the app closed", () => {
+    sh(`am kill ${APP}`);
+    return !attempt(() => sh(`pidof ${APP}`), "");
+  });
+}
 /** Chrome hands a link on inside itself before its own window comes up, so being in front isn't enough. */
 const inChrome = (address) =>
   until(`${address} in Chrome`, async () => top().includes("ChromeTabbedActivity") && (await pages("chrome")).map((p) => p.url).find((u) => u.startsWith(address)));
@@ -266,6 +277,10 @@ async function section(name, fn) {
       log(`    (no picture: ${x.message.slice(0, 200)})`);
     }
     attempt(() => sh("cmd connectivity airplane-mode disable; cmd uimode night no; settings put system user_rotation 0"));
+    // The next part starts from a freshly opened app, whatever this one left on the screen.
+    attempt(() => sh(`am force-stop ${APP}`));
+    attempt(launch);
+    await sleep(4000);
   }
   writeFileSync(`${out}/result`, `fail: stopped after "${name}"`);
 }
@@ -311,10 +326,9 @@ await section("Version 1 connects and syncs", async () => {
   await press("Sync now");
   await arrived(rishi);
   await shot("v1");
-  // Version 1 starts its schedule the next time it opens, not when access is allowed.
-  key("HOME");
-  await sleep(1500);
-  sh(`am kill ${APP}`);
+  // Version 1 starts its schedule on a fresh start only: not when access is allowed, nor when it comes back to the front.
+  check(jobs().length === 0, "version 1 has a schedule already, so this part no longer shows what people had to do");
+  await swipeAway();
   await reopen();
   await until("version 1's schedule", () => jobs().length > 0);
 });
@@ -429,9 +443,7 @@ await section("Rotation and keyboard", async () => {
 });
 
 await section("Sync while the app is closed", async () => {
-  key("HOME");
-  await sleep(1500);
-  sh(`am kill ${APP}`);
+  await swipeAway();
   await walk(700);
   sh(`am kill ${APP}`);
   await nextTurn();
@@ -483,7 +495,7 @@ await section("Strava", async () => {
   await touch("a.strava");
   const asked = await inChrome("https://www.strava.com/oauth/authorize");
   const state = new URL(asked).searchParams.get("state");
-  check(state.startsWith("app-"), "the request doesn't say it came from the app");
+  check(state.startsWith("app."), "the request doesn't say it came from the app");
   browse(`${SITE}/api/strava/callback?state=${encodeURIComponent(state)}&code=abc&scope=read,activity:read_all`);
   await arrive("chrome", /^\/strava-return/);
   await shot("strava-return");
