@@ -11,6 +11,7 @@ with the additional terms in LICENSE.ADDENDUM.
 Changes made in December 2026: renamed the app and package (com.rishiruben.showup);
 removed every data type except steps, exercise sessions and session distance; removed
 the built-in server, gRPC, AI tools, feedback SDK, widgets, settings import/export,
-translations and plain-HTTP support; replaced the user interface with a single setup
-screen and a showup://connect link; rewrote sync to send the last 7 days to one HTTPS
-endpoint; added a GitHub Actions workflow that builds, signs and publishes the APK.
+translations and plain-HTTP support; replaced the user interface with the Show Up website
+in a web view, a few native screens and showup:// links; rewrote sync to send the last
+7 days to one HTTPS endpoint; added a GitHub Actions workflow that builds, signs and
+publishes the APK.

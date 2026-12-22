@@ -50,6 +50,9 @@ object Links {
         }
     }
 
+    /** Where steps go on [origin], from the path the site gave. Null when the two together lead to another server. */
+    fun sync(origin: String, path: String): SyncOnly? = (parse(origin + path) as? SyncOnly)?.takeIf { it.origin == origin }
+
     /** A link handed over by a browser, a chat or any other app. */
     fun fromOutside(raw: String?): Target? = parse(raw)?.takeIf { it !is Page || OUTSIDE.matches(it.path) }
 

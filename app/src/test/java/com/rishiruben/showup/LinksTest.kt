@@ -35,6 +35,14 @@ class LinksTest {
     }
 
     @Test
+    fun `steps only go to the site someone signed in to`() {
+        assertEquals(Links.SyncOnly(site, "$site/api/ingest/$token"), Links.sync(site, "/api/ingest/$token"))
+        for (bad in listOf(".evil.example/api/ingest/$token", ":8443/api/ingest/$token", "@evil.example/api/ingest/$token", "/me", "")) {
+            assertNull(bad, Links.sync(site, bad))
+        }
+    }
+
+    @Test
     fun `from outside, only a few pages open`() {
         for (ok in listOf("", "/", "/sync", "/sync?app=missing", "/join/abcd1234?c=4827", "/api/strava/callback?state=app.x&code=y")) {
             assertTrue(ok, Links.fromOutside(site + ok) is Links.Page)

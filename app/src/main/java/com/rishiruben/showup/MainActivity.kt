@@ -406,6 +406,8 @@ class MainActivity : ComponentActivity(), Site.Host {
         val origin = site?.origin ?: return
         lifecycleScope.launch {
             val answer = Account.current(origin) as? Account.Answer.Yes ?: return@launch
+            // Someone may have signed out, or gone to another site, while this one answered.
+            if (!pageSignedIn || site?.origin != origin) return@launch
             prefs.signIn(origin, answer.syncUrl)
             SyncWorker.schedule(this@MainActivity)
             if (Phone.granted(this@MainActivity).containsAll(Health.REQUIRED)) syncNow() else sendState()

@@ -44,10 +44,13 @@ object Account {
         val json = runCatching { JSONObject(res.body) }.getOrNull()
         if (json == null || !json.has("ok")) return Answer.NotShowUp
         if (!json.optBoolean("ok")) return Answer.No
-        // The site only sends a path, so steps can't be pointed at another server.
-        val sync = Links.parse(origin + json.optString("syncPath")) as? Links.SyncOnly ?: return Answer.NotShowUp
-        return Answer.Yes(json.optString("name"), sync.url, cookies)
+        val sync = Links.sync(origin, json.optString("syncPath")) ?: return Answer.NotShowUp
+        return Answer.Yes(plain(json.optString("name")), sync.url, cookies)
     }
+
+    /** The name is shown next to the site's address, so it can't be long, start a new line or turn the text around it. */
+    fun plain(name: String): String =
+        name.filterNot { it.isISOControl() || it in "\u061C\u200E\u200F\u2028\u2029" || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }.trim().take(40)
 
     private suspend fun asking(block: () -> Answer): Answer = withContext(Dispatchers.IO) {
         try {
