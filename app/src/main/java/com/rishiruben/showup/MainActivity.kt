@@ -240,9 +240,10 @@ class MainActivity : ComponentActivity(), Site.Host {
     private fun confirmSite(link: Links.Page): Screen {
         val old = prefs.syncUrl?.let { Links.parse(it) }?.takeIf { it.origin != link.origin }
         return Screen(
-            "Open Show Up on ${link.host}?",
+            "Open this Show Up site?",
             "Continue only if you know this address. Once you join or sign in there, this phone's steps and workouts go to it." +
                 if (old != null) " They stop going to ${old.host}." else "",
+            address = link.host,
             primary = Screen.Action("Continue") {
                 if (old != null) stopSync()
                 prefs.site = link.origin

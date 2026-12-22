@@ -32,6 +32,10 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +47,8 @@ class Screen(
     val text: String,
     val primary: Action? = null,
     val secondary: Action? = null,
+    /** An address to check before going on. It gets its own line, because a long one breaks badly inside a title. */
+    val address: String? = null,
     /** Something is happening; shown instead of the buttons. */
     val busy: Boolean = false,
     /** Goes away by itself once the page is there. */
@@ -58,6 +64,13 @@ private class Tones(val ink: Color, val soft: Color, val button: Color, val onBu
 
 private val Light = Tones(Color(0xFF15171C), Color(0xFF565B67), Color(0xFF15171C), Color(0xFFFFFFFF), Color(0xFFF1F2F5))
 private val Dark = Tones(Color(0xFFF1F2F4), Color(0xFFABAFBA), Color(0xFFF1F2F4), Color(0xFF15171C), Color(0xFF1B1D23))
+
+/** The website's font. One file holds every weight. */
+private val Sans = FontFamily(sans(FontWeight.Normal), sans(FontWeight.SemiBold), sans(FontWeight.Bold))
+
+@OptIn(ExperimentalTextApi::class)
+private fun sans(weight: FontWeight): Font =
+    Font(R.font.instrument_sans, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
 
 fun isDark(color: Int): Boolean = ColorUtils.calculateLuminance(color) < 0.4
 
@@ -84,9 +97,11 @@ fun ScreenView(screen: Screen, page: Int) {
                         fontSize = 30.sp,
                         lineHeight = 35.sp,
                         letterSpacing = (-0.6).sp,
+                        fontFamily = Sans,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(screen.text, color = tones.soft, fontSize = 17.sp, lineHeight = 25.sp)
+                    screen.address?.let { Text(it, fontSize = 17.sp, lineHeight = 25.sp, fontFamily = Sans, fontWeight = FontWeight.SemiBold) }
+                    Text(screen.text, color = tones.soft, fontSize = 17.sp, lineHeight = 25.sp, fontFamily = Sans)
                 }
                 Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (screen.busy) {
@@ -111,6 +126,6 @@ private fun WideButton(action: Screen.Action, color: Color, textColor: Color) {
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = textColor),
     ) {
-        Text(action.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(action.label, fontSize = 16.sp, fontFamily = Sans, fontWeight = FontWeight.SemiBold)
     }
 }
