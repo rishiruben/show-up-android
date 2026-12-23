@@ -20,10 +20,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
-/** adb shell am start -n com.example.seeder/.Main --ei steps 4321 [--ez run true] */
+/** adb shell am start -n com.example.seeder/.Main --ei steps 4321 [--ez run true] [--ei evening 900] */
 public class Main extends Activity {
     private static final String[] PERMISSIONS = {
         "android.permission.health.WRITE_STEPS", "android.permission.health.WRITE_EXERCISE", "android.permission.health.WRITE_DISTANCE"
@@ -55,6 +56,12 @@ public class Main extends Activity {
             records.add(new ExerciseSessionRecord.Builder(meta(), start, end, ExerciseSessionType.EXERCISE_SESSION_TYPE_RUNNING).setTitle("Emulator run").build());
             records.add(new DistanceRecord.Builder(meta(), start, end, Length.fromMeters(5200)).build());
             records.add(new StepsRecord.Builder(meta(), start, end, 5600).build());
+        }
+        int evening = getIntent().getIntExtra("evening", 0);
+        if (evening > 0) {
+            // 9 PM yesterday, saved with UTC as its clock, by which it is already today. Some phones save their own step count like this.
+            Instant start = LocalDate.now(zone).minusDays(1).atTime(21, 0).atZone(zone).toInstant();
+            records.add(new StepsRecord.Builder(meta(), start, start.plus(Duration.ofMinutes(10)), evening).setStartZoneOffset(ZoneOffset.UTC).setEndZoneOffset(ZoneOffset.UTC).build());
         }
         getSystemService(HealthConnectManager.class).insertRecords(records, getMainExecutor(), new OutcomeReceiver<InsertRecordsResponse, HealthConnectException>() {
             @Override

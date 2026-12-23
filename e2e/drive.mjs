@@ -223,10 +223,10 @@ async function health(answer, name) {
 
 /** Today's steps on the phone, from the fitness app's own count, so a part that stops halfway can't leave a wrong total behind. */
 const walked = () => Number(attempt(() => sh("cat /data/data/com.example.seeder/shared_prefs/steps.xml"), "").match(/value="(\d+)"/)?.[1] ?? 0);
-/** Another fitness app on the phone saves steps. */
-async function walk(steps, run = false) {
+/** Another fitness app on the phone saves steps: now, and if asked yesterday's run and some at 9 PM yesterday, saved in UTC. */
+async function walk(steps, run = false, evening = 0) {
   const before = walked();
-  start(`-n com.example.seeder/.Main --ei steps ${steps} --ez run ${run}`);
+  start(`-n com.example.seeder/.Main --ei steps ${steps} --ez run ${run} --ei evening ${evening}`);
   await until("the fitness app saved its steps", async () => {
     if (asking()) await health("allow");
     return walked() === before + steps;
@@ -257,6 +257,11 @@ const signInLink = (p) => `${SITE}/u/${p.loginToken}`;
 const arrived = (p) => {
   const steps = walked();
   return until(`${steps} steps for ${p.name} on the site`, () => rows('SELECT sourceKey FROM "StepEntry" WHERE userId = ? GROUP BY sourceKey, localDate HAVING SUM(count) = ?', p.id, steps)[0], 60_000);
+};
+/** What the site has from the app for a day, counted back from today on the phone. */
+const stepsOn = (p, ago) => {
+  const day = new Date(Date.parse(sh("date +%F")) - ago * 864e5).toISOString().slice(0, 10);
+  return rows('SELECT count FROM "StepEntry" WHERE userId = ? AND sourceKey = \'android:health_connect\' AND localDate = ?', p.id, day)[0]?.count ?? 0;
 };
 const syncs = (p) => rows('SELECT COUNT(*) n FROM "SyncEvent" WHERE userId = ?', p.id)[0].n;
 
@@ -329,6 +334,11 @@ await section("Version 1 connects and syncs", async () => {
   await press("Sync now");
   await arrived(rishi);
   await shot("v1");
+  // Version 1 went by the clock saved with each record, so 9 PM yesterday counted for today when it was saved in UTC.
+  await walk(200, false, 900);
+  launch();
+  await press("Sync now");
+  await until("version 1's mistake with last night's steps", () => stepsOn(rishi, 0) === walked() + 900 && stepsOn(rishi, 1) === 5600);
   // Version 1 starts its schedule on a fresh start only: not when access is allowed, nor when it comes back to the front.
   check(jobs().length === 0, "version 1 has a schedule already, so this part no longer shows what people had to do");
   await swipeAway();
@@ -341,6 +351,8 @@ await section("Version 2 installs over it and keeps syncing", async () => {
   await walk(1000);
   await nextTurn();
   await arrived(rishi);
+  // It sends the last days again, which moves last night's steps back to yesterday.
+  check(stepsOn(rishi, 0) === walked() && stepsOn(rishi, 1) === 5600 + 900, `the site has ${stepsOn(rishi, 0)} steps today and ${stepsOn(rishi, 1)} yesterday`);
   const run = rows('SELECT type, durationSec, distanceM, title FROM "Activity" WHERE userId = ? AND distanceM = 5200', rishi.id)[0];
   check(run?.durationSec === 1860, `yesterday's run is ${JSON.stringify(run)}`);
 });
@@ -360,7 +372,7 @@ await section("After the update it asks for the browser, then signs in", async (
   await shot("app-board", 3000);
   const page = await js("app", `({ ua: navigator.userAgent, bridge: typeof window.showUpApp, width: innerWidth, nav: Boolean(${find('.bottom-nav a[href="/me"]', /(?:)/)}), wide: document.documentElement.scrollWidth })`);
   log(`    ${JSON.stringify(page)}`);
-  check(/ShowUpApp\/2\.0\.0/.test(page.ua) && page.bridge === "object", "the page doesn't know it is in the app");
+  check(/ShowUpApp\/\d+\.\d+\.\d+/.test(page.ua) && page.bridge === "object", "the page doesn't know it is in the app");
   check(page.width > 380 && page.width < 440 && page.wide <= page.width, "the page isn't as wide as the phone");
   check(page.nav, "not signed in");
 });
