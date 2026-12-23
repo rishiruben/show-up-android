@@ -9,13 +9,11 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
 import java.time.LocalDate
-import java.time.Period
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.coroutines.cancellation.CancellationException
@@ -46,6 +44,13 @@ data class Workout(
     val origin: String,
 )
 
+/**
+ * Midnight to midnight on the phone's clock, given as two moments. Given as local times instead, Health Connect goes by
+ * the clock saved with each record, and steps saved in UTC count for the wrong day.
+ */
+internal fun dayRange(date: LocalDate, zone: ZoneId): TimeRangeFilter =
+    TimeRangeFilter.between(date.atStartOfDay(zone).toInstant(), date.plusDays(1).atStartOfDay(zone).toInstant())
+
 /** Reads steps, exercise sessions and session distance. Nothing else. */
 class HealthReader(context: Context) {
     private val client = HealthConnectClient.getOrCreate(context)
@@ -56,22 +61,13 @@ class HealthReader(context: Context) {
         client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
             HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
 
-    /** One total per local day. Health Connect removes phone-and-watch double counting. */
+    /** One total per day on the phone's clock. Health Connect removes phone-and-watch double counting. */
     suspend fun dailySteps(zone: ZoneId, days: Int): List<DaySteps> {
         val today = LocalDate.now(zone)
-        val groups = client.aggregateGroupByPeriod(
-            AggregateGroupByPeriodRequest(
-                metrics = setOf(StepsRecord.COUNT_TOTAL),
-                timeRangeFilter = TimeRangeFilter.between(
-                    today.minusDays((days - 1).toLong()).atStartOfDay(),
-                    today.plusDays(1).atStartOfDay(),
-                ),
-                timeRangeSlicer = Period.ofDays(1),
-            )
-        )
-        return groups.mapNotNull { g ->
-            val count = g.result[StepsRecord.COUNT_TOTAL] ?: return@mapNotNull null
-            DaySteps(g.startTime.toLocalDate(), count)
+        return (days - 1L downTo 0L).mapNotNull { ago ->
+            val date = today.minusDays(ago)
+            val total = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), dayRange(date, zone)))
+            total[StepsRecord.COUNT_TOTAL]?.let { DaySteps(date, it) }
         }
     }
 
